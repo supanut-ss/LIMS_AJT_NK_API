@@ -18,11 +18,12 @@ if %ERRORLEVEL% NEQ 0 (
     exit /b %ERRORLEVEL%
 )
 
-copy /y .\deploy\install.bat %WORKER_DIR%\install.bat >nul
+for %%F in (install.bat uninstall.bat start-service.bat stop-service.bat README.txt) do copy /y .\deploy\%%F %WORKER_DIR%\%%F >nul
+powershell -NoProfile -Command "Compress-Archive -Path '%WORKER_DIR%\*' -DestinationPath '.\publish\LIMS-OCR-Worker-Kit.zip' -Force"
 
 echo.
 echo ===================================================
-echo [SUCCESS] Worker published! Run install.bat as Administrator.
+echo [SUCCESS] Worker published! Run install.bat as Administrator. Kit zip: publish\LIMS-OCR-Worker-Kit.zip
 echo Path: %CD%\publish\worker
 echo ===================================================
 pause
