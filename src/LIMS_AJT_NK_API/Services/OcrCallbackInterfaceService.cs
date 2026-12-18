@@ -229,6 +229,7 @@ public sealed class OcrCallbackInterfaceService(
 
             if (existingDocument is not null)
             {
+                await MarkScanCoaPendingAsync(receiptDetailId, cancellationToken);
                 documentsByReceipt[receiptDetailId] = existingDocument;
                 page.DocumentStatus = "already_exists";
                 page.DocumentId = existingDocument.DocumentId;
@@ -261,7 +262,7 @@ public sealed class OcrCallbackInterfaceService(
             };
 
             dbContext.LimsDocuments.Add(document);
-            await MarkScanCoaProcessingAsync(receiptDetailId, documentGroup, cancellationToken);
+            await MarkScanCoaPendingAsync(receiptDetailId, cancellationToken);
             documentsByReceipt[receiptDetailId] = document;
             page.DocumentStatus = "stored";
             page.DocumentPath = document.DocumentPath;
@@ -297,31 +298,28 @@ public sealed class OcrCallbackInterfaceService(
             cancellationToken);
     }
 
-    // Mirrors QAQCPostFileToServer.ashx in WMS_NEW: attaching a COA document moves
-    // the QAQC scan's COA status from NONE to PROCESSING for the document group.
-    private async Task MarkScanCoaProcessingAsync(
+    // An OCR COA document serves both QC and QA, so both COA statuses of the QAQC
+    // scan move from unset/NONE to PENDING (there is no PROCESSING step anymore).
+    // Statuses that are already PENDING or later are left alone. Mirrors
+    // MarkScanCoaPending in WMS_NEW's ReviewCoa page.
+    private async Task MarkScanCoaPendingAsync(
         Guid receiptDetailId,
-        string documentGroup,
         CancellationToken cancellationToken)
     {
-        if (documentGroup is not ("QC_COA" or "QA_COA"))
-        {
-            return;
-        }
-
         var scans = await dbContext.LimsQaqcScans
             .Where(x => x.ReceiptDetailId == receiptDetailId)
             .ToListAsync(cancellationToken);
 
         foreach (var scan in scans)
         {
-            if (documentGroup == "QC_COA" && IsUnsetCoaStatus(scan.QcCoaStatus))
+            if (IsUnsetCoaStatus(scan.QcCoaStatus))
             {
-                scan.QcCoaStatus = "PROCESSING";
+                scan.QcCoaStatus = "PENDING";
             }
-            else if (documentGroup == "QA_COA" && IsUnsetCoaStatus(scan.QaCoaStatus))
+
+            if (IsUnsetCoaStatus(scan.QaCoaStatus))
             {
-                scan.QaCoaStatus = "PROCESSING";
+                scan.QaCoaStatus = "PENDING";
             }
         }
     }

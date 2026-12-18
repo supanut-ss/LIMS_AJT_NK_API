@@ -224,6 +224,7 @@ public sealed class OcrRemapService(WorkerDbContext dbContext, ILogger<OcrRemapS
 
             if (existing is not null)
             {
+                await MarkScanCoaPendingAsync(connection, transaction, receiptDetailId, cancellationToken);
                 documentsByReceipt[receiptDetailId] = existing.Value;
                 page["document_status"] = "already_exists";
                 page["document_id"] = existing.Value.DocumentId;
@@ -246,7 +247,7 @@ public sealed class OcrRemapService(WorkerDbContext dbContext, ILogger<OcrRemapS
                 cancellationToken);
 
             documentsByReceipt[receiptDetailId] = (documentId, documentPath);
-            await MarkScanCoaProcessingAsync(connection, transaction, receiptDetailId, documentGroup, cancellationToken);
+            await MarkScanCoaPendingAsync(connection, transaction, receiptDetailId, cancellationToken);
             page["document_status"] = "stored";
             page["document_id"] = documentId;
             page["document_path"] = documentPath;
@@ -265,29 +266,20 @@ public sealed class OcrRemapService(WorkerDbContext dbContext, ILogger<OcrRemapS
         return enrichedJson;
     }
 
-    // Mirrors QAQCPostFileToServer.ashx: attaching a COA document moves the QAQC
-    // scan's COA status from NONE to PROCESSING for the matching document group.
-    private static async Task MarkScanCoaProcessingAsync(
-        SqlConnection connection, SqlTransaction transaction, Guid receiptDetailId, string documentGroup,
+    // An OCR COA document serves both QC and QA, so both COA statuses of the QAQC
+    // scan move from unset/NONE to PENDING (there is no PROCESSING step anymore).
+    // Statuses that are already PENDING or later are left alone.
+    private static async Task MarkScanCoaPendingAsync(
+        SqlConnection connection, SqlTransaction transaction, Guid receiptDetailId,
         CancellationToken cancellationToken)
     {
-        var column = documentGroup switch
-        {
-            "QC_COA" => "qc_coa_status",
-            "QA_COA" => "qa_coa_status",
-            _ => null
-        };
-
-        if (column is null)
-        {
-            return;
-        }
-
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText =
-            $"UPDATE dbo.t_lims_qaqc_scan SET {column} = 'PROCESSING' " +
-            $"WHERE receipt_detail_id = @receipt_detail_id AND ({column} IS NULL OR {column} = 'NONE')";
+            "UPDATE dbo.t_lims_qaqc_scan SET " +
+            "qc_coa_status = CASE WHEN qc_coa_status IS NULL OR qc_coa_status = 'NONE' THEN 'PENDING' ELSE qc_coa_status END, " +
+            "qa_coa_status = CASE WHEN qa_coa_status IS NULL OR qa_coa_status = 'NONE' THEN 'PENDING' ELSE qa_coa_status END " +
+            "WHERE receipt_detail_id = @receipt_detail_id";
         command.Parameters.Add(new SqlParameter("@receipt_detail_id", SqlDbType.UniqueIdentifier) { Value = receiptDetailId });
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
